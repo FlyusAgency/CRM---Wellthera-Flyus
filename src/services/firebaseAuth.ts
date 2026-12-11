@@ -16,11 +16,10 @@ export const auth = getAuth(app);
 export const db = getFirestore(app, (firebaseConfig as any).firestoreDatabaseId);
 
 const provider = new GoogleAuthProvider();
-// Workspace Scopes for Google Sheets & Google Drive
-provider.addScope('https://www.googleapis.com/auth/spreadsheets');
-provider.addScope('https://www.googleapis.com/auth/drive.file');
+// Standard Google Sign-In only (email + profile) — no restricted Workspace scopes needed for Cloud Sync
+provider.setCustomParameters({ prompt: 'select_account' });
 
-// In-memory Google Workspace OAuth access token (never stored in localStorage/sessionStorage)
+// In-memory OAuth access token (never stored in localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
 
 export enum OperationType {

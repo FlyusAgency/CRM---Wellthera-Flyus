@@ -398,6 +398,15 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
             <div className="space-y-1.5 max-h-56 overflow-y-auto border-t border-inherit pt-3 text-xs">
               <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-[#edf0e6]/60 dark:bg-[#14160e]">
                 <div>
+                  <span className="font-bold">bruno@weflyus.com</span>
+                  <span className="ml-2 text-[10px] opacity-70">Primary Clinic Admin</span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-[#686e4a] text-white text-[10px] font-bold">
+                  Owner
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-[#edf0e6]/60 dark:bg-[#14160e]">
+                <div>
                   <span className="font-bold">brunobiazzini@gmail.com</span>
                   <span className="ml-2 text-[10px] opacity-70">Primary Clinic Admin</span>
                 </div>

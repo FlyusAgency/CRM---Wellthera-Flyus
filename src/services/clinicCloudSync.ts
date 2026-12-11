@@ -46,10 +46,11 @@ export interface CloudSnapshotCallbacks {
   onError?: (err: Error) => void;
 }
 
-const BOOTSTRAPPED_ADMIN_EMAIL = 'brunobiazzini@gmail.com';
+const BOOTSTRAPPED_ADMIN_EMAILS = ['brunobiazzini@gmail.com', 'bruno@weflyus.com'];
+const BOOTSTRAPPED_ADMIN_EMAIL = 'bruno@weflyus.com';
 
 export function isBootstrappedAdminEmail(email?: string | null): boolean {
-  return (email || '').trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
+  return BOOTSTRAPPED_ADMIN_EMAILS.includes((email || '').trim().toLowerCase());
 }
 
 // Sanitize document ID to strictly satisfy ^[a-zA-Z0-9_\-]+$ (1..128 chars)
