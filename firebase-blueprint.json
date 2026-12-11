@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "ClinicBooking": {
+      "title": "ClinicBooking",
+      "description": "A clinical service appointment logged at Front Desk or updated from ClinicSense history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "partnerId": { "type": "string", "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 160 },
+        "serviceCategory": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "serviceTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "bookingDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "durationMinutes": { "type": "number" },
+        "therapist": { "type": "string", "maxLength": 160 },
+        "priceCAD": { "type": "number" },
+        "insuranceBilledCAD": { "type": "number" },
+        "patientPaidCAD": { "type": "number" },
+        "status": { "type": "string", "enum": ["Completed", "Upcoming", "Cancelled"] },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "customerId",
+        "customerName",
+        "partnerId",
+        "partnerName",
+        "serviceCategory",
+        "serviceTitle",
+        "bookingDate",
+        "durationMinutes",
+        "therapist",
+        "priceCAD",
+        "insuranceBilledCAD",
+        "patientPaidCAD",
+        "status",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "ClinicCustomer": {
+      "title": "ClinicCustomer",
+      "description": "A clinic patient profile created at Front Desk or updated from ClinicSense baseline.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "partnerId": { "type": "string", "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 160 },
+        "referralCode": { "type": "string", "maxLength": 64 },
+        "firstVisitDate": { "type": "string", "maxLength": 32 },
+        "lastVisitDate": { "type": "string", "maxLength": 32 },
+        "totalVisits": { "type": "number" },
+        "totalSpendCAD": { "type": "number" },
+        "preferredService": { "type": "string", "maxLength": 200 },
+        "insuranceProvider": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Active", "At Risk", "Dormant", "VIP"] },
+        "recencyDays": { "type": "number" },
+        "recencyScore": { "type": "number" },
+        "frequencyScore": { "type": "number" },
+        "monetaryScore": { "type": "number" },
+        "rfmSegment": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "email",
+        "phone",
+        "partnerId",
+        "partnerName",
+        "referralCode",
+        "firstVisitDate",
+        "lastVisitDate",
+        "totalVisits",
+        "totalSpendCAD",
+        "preferredService",
+        "insuranceProvider",
+        "status",
+        "recencyDays",
+        "recencyScore",
+        "frequencyScore",
+        "monetaryScore",
+        "rfmSegment",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "ClinicPartner": {
+      "title": "ClinicPartner",
+      "description": "Referral partner or patient acquisition origin channel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 100 },
+        "contactPerson": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "commissionType": { "type": "string", "maxLength": 64 },
+        "commissionValue": { "type": "number" },
+        "referralCode": { "type": "string", "maxLength": 64 },
+        "monthlyRetainerCAD": { "type": "number" },
+        "status": { "type": "string", "enum": ["Active", "Pending", "Inactive"] },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "category",
+        "contactPerson",
+        "email",
+        "phone",
+        "commissionType",
+        "commissionValue",
+        "referralCode",
+        "monthlyRetainerCAD",
+        "status",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "ClinicPractitioner": {
+      "title": "ClinicPractitioner",
+      "description": "Clinic clinician / practitioner profile and offered treatments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 160 },
+        "discipline": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["Active", "On Leave", "Inactive"] },
+        "servicesOffered": { "type": "array" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "title",
+        "discipline",
+        "email",
+        "phone",
+        "status",
+        "servicesOffered",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "ClinicProcedure": {
+      "title": "ClinicProcedure",
+      "description": "Clinical service or treatment catalog entry with pricing and eligible practitioners.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 100 },
+        "durationMinutes": { "type": "number" },
+        "priceCAD": { "type": "number" },
+        "insuranceCovered": { "type": "boolean" },
+        "typicalInsuranceBillingCAD": { "type": "number" },
+        "typicalCopayCAD": { "type": "number" },
+        "assignedPractitioners": { "type": "array" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "category",
+        "durationMinutes",
+        "priceCAD",
+        "insuranceCovered",
+        "typicalInsuranceBillingCAD",
+        "typicalCopayCAD",
+        "assignedPractitioners",
+        "description",
+        "status",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "ClinicSettings": {
+      "title": "ClinicSettings",
+      "description": "Shared clinic configuration such as Google Sheet webhook URL, custom insurers, and OKR plans.",
+      "type": "object",
+      "properties": {
+        "sheetId": { "type": "string", "maxLength": 128 },
+        "sheetUrl": { "type": "string", "maxLength": 500 },
+        "appsScriptUrl": { "type": "string", "maxLength": 500 },
+        "customInsurers": { "type": "array" },
+        "autoPushBookingsToSheet": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedByUid", "updatedAt"]
+    },
+    "ClinicAuthorizedEmail": {
+      "title": "ClinicAuthorizedEmail",
+      "description": "Authorized staff email allowlist document managed by clinic admins.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "staff"] },
+        "label": { "type": "string", "maxLength": 120 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "addedByUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/clinicBookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/ClinicBooking" },
+      "description": "Real-time delta bookings logged at Front Desk or modified from ClinicSense baseline."
+    },
+    "/clinicCustomers/{customerId}": {
+      "schema": { "$ref": "#/entities/ClinicCustomer" },
+      "description": "Real-time delta customers registered at Front Desk or updated from ClinicSense baseline."
+    },
+    "/clinicPartners/{partnerId}": {
+      "schema": { "$ref": "#/entities/ClinicPartner" },
+      "description": "Shared referral partners and origin channels."
+    },
+    "/clinicPractitioners/{practitionerId}": {
+      "schema": { "$ref": "#/entities/ClinicPractitioner" },
+      "description": "Active clinical practitioners roster."
+    },
+    "/clinicProcedures/{procedureId}": {
+      "schema": { "$ref": "#/entities/ClinicProcedure" },
+      "description": "Clinical procedures and pricing catalog."
+    },
+    "/clinicSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/ClinicSettings" },
+      "description": "Shared clinic sync configuration, custom insurance providers, and webhook settings."
+    },
+    "/clinicAuthorizedEmails/{emailId}": {
+      "schema": { "$ref": "#/entities/ClinicAuthorizedEmail" },
+      "description": "Admin-managed allowlist of authorized staff Google emails."
+    }
+  }
+}

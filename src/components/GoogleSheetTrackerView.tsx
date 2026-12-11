@@ -85,7 +85,7 @@ interface GoogleSheetTrackerViewProps {
   onAddNewPartner: (partner: Partner) => void;
   onUpdatePartner?: (partner: Partner) => void;
   onDeletePartner?: (id: string) => void;
-  onAddNewBooking?: (booking: ServiceBooking) => void;
+  onAddNewBooking?: (booking: ServiceBooking, newlyRegisteredCustomer?: Customer) => void;
   onAddNewPractitioner?: (practitioner: Practitioner) => void;
   onUpdatePractitioner?: (practitioner: Practitioner) => void;
   onDeletePractitioner?: (id: string) => void;
@@ -94,6 +94,11 @@ interface GoogleSheetTrackerViewProps {
   onDeleteProcedure?: (id: string) => void;
   onOpenSignIn: () => void;
   onRefreshFromSheet?: () => Promise<void>;
+  onDownloadBackup?: () => void;
+  sharedCustomInsurers?: string[];
+  onAddCustomInsurer?: (name: string) => void;
+  cloudSyncActive?: boolean;
+  autoSheetPushActive?: boolean;
   isDarkMode?: boolean;
   onOpenHelp?: () => void;
 }
@@ -126,6 +131,11 @@ export const GoogleSheetTrackerView: React.FC<GoogleSheetTrackerViewProps> = ({
   onDeleteProcedure,
   onOpenSignIn,
   onRefreshFromSheet,
+  onDownloadBackup,
+  sharedCustomInsurers = [],
+  onAddCustomInsurer,
+  cloudSyncActive = false,
+  autoSheetPushActive = false,
   isDarkMode = false,
   onOpenHelp,
 }) => {
@@ -782,7 +792,7 @@ export const GoogleSheetTrackerView: React.FC<GoogleSheetTrackerViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Top Controls & Google Sheet Connection Bar */}
+      {/* Top Controls Bar (Streamlined for Real-Time Cloud Sync + Backup JSON) */}
       <div
         className={`rounded-xl border p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition-colors ${
           isDarkMode
@@ -803,11 +813,11 @@ export const GoogleSheetTrackerView: React.FC<GoogleSheetTrackerViewProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <h3 className="font-serif text-lg font-bold">
-                Wellthera Google Sheet Customer & Partner Tracker
+                Wellthera Clinic Operations &amp; Front Desk Tracker
               </h3>
-              {syncState.sheetUrl && (
+              {cloudSyncActive && (
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#edf0e6] dark:bg-[#686e4a]/20 text-[#52573a] dark:text-[#c7ccaa] border border-[#bcc2a4] dark:border-[#686e4a]/40 flex items-center gap-1">
-                  <CheckCircle className="w-3 h-3 text-[#686e4a]" /> Live Connected
+                  <CheckCircle className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Cloud Sync Live
                 </span>
               )}
             </div>
@@ -816,143 +826,41 @@ export const GoogleSheetTrackerView: React.FC<GoogleSheetTrackerViewProps> = ({
                 isDarkMode ? 'text-[#8b927a]' : 'text-[#6e6856]'
               }`}
             >
-              Multi-tab spreadsheet schema with customer referrals, partner ROI metrics, and service bookings.
+              Real-time clinic database with Front Desk checkouts, patients, referral partners, practitioners, and procedures.
             </p>
           </div>
         </div>
 
-        {/* Action Buttons: Create Sheet, Push Updates, Download CSV */}
+        {/* Clean Action Buttons: Backup JSON + Front Desk SOP */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button
-            onClick={() => {
-              setSetupModalTab('appscript');
-              setIsSetupModalOpen(true);
-            }}
-            className={`px-3.5 py-2 rounded-full font-semibold flex items-center gap-1.5 transition-colors border shadow-xs cursor-pointer ${
-              isDarkMode
-                ? 'bg-[#1c2015] border-[#343a27] text-[#e6b000] hover:bg-[#252a1c]'
-                : 'bg-[#edf0e6] border-[#bcc2a4] text-[#52573a] hover:bg-[#dfe4d3]'
-            }`}
-            title="Spreadsheet Setup & Apps Script Generator"
-          >
-            <Code2 className="w-3.5 h-3.5" />
-            <span>Generate Sheet (Apps Script)</span>
-          </button>
-
-          {syncState.sheetUrl && (
-            <a
-              href={syncState.sheetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3.5 py-2 bg-[#686e4a] hover:bg-[#52573a] text-white font-semibold rounded-full flex items-center gap-1.5 transition-colors shadow-sm"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Open in Google Sheets</span>
-            </a>
-          )}
-
-          {onRefreshFromSheet && (
+          {onDownloadBackup && (
             <button
-              onClick={onRefreshFromSheet}
-              disabled={syncState.isSyncing}
-              className={`px-3.5 py-2 rounded-full font-semibold flex items-center gap-1.5 transition-colors border cursor-pointer ${
-                isDarkMode
-                  ? 'bg-[#1c2015] border-[#343a27] text-[#e6b000] hover:bg-[#252a1c]'
-                  : 'bg-[#edf0e6] border-[#bcc2a4] text-[#52573a] hover:bg-[#dfe4d3]'
-              }`}
-              title="Pull latest patients, partners, and bookings from Google Sheets"
+              type="button"
+              onClick={onDownloadBackup}
+              className="px-3.5 py-2 bg-[#686e4a] hover:bg-[#52573a] text-white font-semibold rounded-full flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+              title="Download complete JSON backup of all patients, appointments, partners, practitioners, and procedures"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncState.isSyncing ? 'animate-spin' : ''}`} />
-              <span>{syncState.isSyncing ? 'Fetching...' : 'Pull from Google Sheet'}</span>
+              <Download className="w-3.5 h-3.5" />
+              <span>Backup JSON</span>
             </button>
           )}
 
           <button
-            onClick={handleSyncUpdatesPrompt}
-            disabled={syncState.isSyncing}
-            className={`px-3.5 py-2 rounded-full font-semibold flex items-center gap-1.5 transition-colors border cursor-pointer ${
-              syncState.sheetUrl || syncState.appsScriptUrl
-                ? 'bg-[#686e4a] hover:bg-[#52573a] text-white border-transparent shadow-sm'
-                : isDarkMode
-                ? 'bg-[#1c2015] border-[#292e1e] text-[#c7ccaa] hover:bg-[#252a1c]'
-                : 'bg-[#f0ede6] border-[#e7e3da] text-[#554e38] hover:bg-[#e7e3da]'
-            }`}
-          >
-            <CloudUpload className="w-3.5 h-3.5" />
-            <span>Sync to Sheet</span>
-          </button>
-
-          <button
-            onClick={handleCsvExport}
-            className={`px-3.5 py-2 rounded-full font-semibold flex items-center gap-1.5 transition-colors border ${
-              isDarkMode
-                ? 'bg-[#1c2015] border-[#292e1e] text-[#c2c8b0] hover:bg-[#252a1c]'
-                : 'bg-[#f0ede6] border-[#e7e3da] text-[#554e38] hover:bg-[#e7e3da]'
-            }`}
-            title="Download CSV file for current tab"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Target Drive Folder & Guide Bar */}
-      <div
-        className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
-          isDarkMode
-            ? 'bg-[#14160e] border-[#292e1e]'
-            : 'bg-[#edf0e6] border-[#bcc2a4]'
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <FolderSync className="w-4 h-4 text-[#686e4a] shrink-0" />
-          <span className="font-semibold">Target Customer Drive Folder:</span>
-          <code className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10">
-            {DEFAULT_TARGET_DRIVE_FOLDER_ID}
-          </code>
-          <a
-            href={DEFAULT_TARGET_DRIVE_FOLDER_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[#686e4a] dark:text-[#c7ccaa] font-bold hover:underline flex items-center gap-1 ml-1"
-          >
-            <span>Open in Google Drive</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
+            type="button"
             onClick={() => setShowStaffQuickGuide(!showStaffQuickGuide)}
-            className={`px-3 py-1 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`px-3.5 py-2 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
               showStaffQuickGuide
                 ? 'bg-[#686e4a] text-white border-[#686e4a]'
                 : isDarkMode
                 ? 'bg-[#1c2015] border-[#292e1e] text-[#c7ccaa] hover:bg-[#252a1c]'
-                : 'bg-[#ffffff] border-[#e7e3da] text-[#52573a] hover:bg-[#f0ede6]'
+                : 'bg-[#f0ede6] border-[#e7e3da] text-[#52573a] hover:bg-[#e7e3da]'
             }`}
-            title="Staff instructions for updating the spreadsheet"
+            title="Quick Front Desk checkout guide"
           >
             <ClipboardCheck className="w-3.5 h-3.5" />
-            <span>Front Desk SOP Guide</span>
+            <span>Front Desk Guide</span>
             <ChevronDown className={`w-3 h-3 transition-transform ${showStaffQuickGuide ? 'rotate-180' : ''}`} />
           </button>
-
-          {onOpenHelp && (
-            <button
-              onClick={onOpenHelp}
-              className={`px-3 py-1 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                isDarkMode
-                  ? 'bg-[#1c2015] border-[#292e1e] text-[#c7ccaa] hover:bg-[#252a1c]'
-                  : 'bg-[#ffffff] border-[#e7e3da] text-[#52573a] hover:bg-[#f0ede6]'
-              }`}
-              title="General Setup & Deployment Guide"
-            >
-              <HelpCircle className="w-3.5 h-3.5 text-[#686e4a]" />
-              <span>Full Manual (?)</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -969,17 +877,16 @@ export const GoogleSheetTrackerView: React.FC<GoogleSheetTrackerViewProps> = ({
             <div className="flex items-center gap-2">
               <ClipboardCheck className="w-4 h-4 text-[#686e4a] dark:text-[#c7ccaa]" />
               <strong className="text-xs sm:text-sm font-serif">
-                Daily Clinic Routine & Staff Spreadsheet Instructions:
+                Daily Front Desk Routine &amp; Cloud Sync Guide:
               </strong>
             </div>
-            {onOpenHelp && (
-              <button
-                onClick={onOpenHelp}
-                className="text-[11px] text-[#686e4a] dark:text-[#c7ccaa] font-bold hover:underline"
-              >
-                Open Full Manual →
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowStaffQuickGuide(false)}
+              className="text-[11px] text-[#686e4a] dark:text-[#c7ccaa] font-bold hover:underline cursor-pointer"
+            >
+              Close
+            </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
@@ -988,10 +895,10 @@ export const GoogleSheetTrackerView: React.FC<GoogleSheetTrackerViewProps> = ({
                 1. At Every Completed Checkout:
               </strong>
               <p className="opacity-80 leading-relaxed">
-                Open <strong>Services & Bookings Log</strong> in Google Sheets and add a row: Patient Name, Date, Service Category, Therapist, and Total Price CAD.
+                Fill in the <strong>Front Desk Quick Log</strong> above (Patient Name, Origin/Partner, Procedure, Therapist, exact CAD amounts including cents) and click <strong>Log Appointment in System</strong>.
               </p>
               <p className="text-[10px] opacity-70">
-                • If insurance was billed: enter covered amount in <em>Direct Insurance Billed</em> and copay in <em>Patient Out-of-Pocket</em>.
+                • Every logged appointment syncs live to the cloud and appears immediately on Management computers.
               </p>
             </div>
 
@@ -1000,85 +907,15 @@ export const GoogleSheetTrackerView: React.FC<GoogleSheetTrackerViewProps> = ({
                 2. When Patient is NEW to Clinic:
               </strong>
               <p className="opacity-80 leading-relaxed">
-                Open <strong>Customers & RFM</strong> and add the profile: Name, Phone, Email, Insurance Provider, and Referral Partner Code.
+                Check <strong>"Is this patient NEW to the clinic?"</strong> to enter Phone, Email, and Insurance Provider (use <em>+ Add New Insurance...</em> if the insurer is not listed yet).
               </p>
               <p className="text-[10px] opacity-70 font-mono">
-                Active Codes: <code className="font-bold">DIRECT</code> (No partner) | <code className="font-bold">CLIENT-REF</code> (Existing Wellthera Client) | <code className="font-bold">GOOGLE</code> | <code className="font-bold">PARTNER</code> (Wellthera Partners) | <code className="font-bold">META</code> | + Custom Partner Codes
+                Active Origins: <code className="font-bold">No partner</code> | <code className="font-bold">Existing Wellthera Client</code> | <code className="font-bold">Google</code> | <code className="font-bold">Wellthera Partners</code> | <code className="font-bold">Meta</code>
               </p>
             </div>
-          </div>
-
-          <div className="p-2.5 rounded-lg border border-amber-300 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-950/20 text-[11px] flex items-center justify-between gap-3 text-amber-900 dark:text-amber-200">
-            <div className="flex items-center gap-2">
-              <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                <strong>Important:</strong> Never delete existing rows and do not edit calculated formula columns (R-Score, F-Score, Segment).
-              </span>
-            </div>
-            <button
-              onClick={() => setShowStaffQuickGuide(false)}
-              className="text-[10px] font-bold uppercase underline shrink-0 hover:opacity-80"
-            >
-              Close
-            </button>
           </div>
         </div>
       )}
-
-      {/* Sync Status Banner */}
-      {syncState.syncMessage && (() => {
-        const isError = /error|failed|405|invalid/i.test(syncState.syncMessage);
-        return (
-          <div
-            className={`rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-3 border ${
-              isError
-                ? isDarkMode
-                  ? 'bg-red-950/30 border-red-800/60 text-red-200'
-                  : 'bg-red-50 border-red-200 text-red-900'
-                : isDarkMode
-                ? 'bg-[#14160e] border-[#292e1e] text-[#c7ccaa]'
-                : 'bg-[#edf0e6] border-[#bcc2a4] text-[#332e1e]'
-            }`}
-          >
-            <div className="flex items-start sm:items-center gap-2 font-mono flex-1 min-w-[240px]">
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 mt-1 sm:mt-0 ${
-                  isError ? 'bg-red-500' : 'bg-[#686e4a] animate-pulse'
-                }`}
-              />
-              <span className="leading-relaxed">{syncState.syncMessage}</span>
-              {syncState.lastSyncedAt && !isError && (
-                <span className="opacity-70 shrink-0">({syncState.lastSyncedAt})</span>
-              )}
-            </div>
-            <div className="flex items-center gap-3 shrink-0">
-              {isError && (
-                <button
-                  onClick={() => {
-                    setSetupModalTab('connect');
-                    setIsSetupModalOpen(true);
-                  }}
-                  className="px-3 py-1 rounded-full bg-red-600 hover:bg-red-700 text-white font-sans font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <Settings className="w-3 h-3" />
-                  <span>Fix Sync Setup</span>
-                </button>
-              )}
-              {syncState.sheetUrl && (
-                <a
-                  href={syncState.sheetUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[#686e4a] dark:text-[#c7ccaa] font-bold hover:underline flex items-center gap-1"
-                >
-                  <span>View Sheet ID: {syncState.sheetId?.slice(0, 12)}...</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              )}
-            </div>
-          </div>
-        );
-      })()}
 
       {/* Google Sheet Tabs Selector + Table Controls */}
       <div
@@ -1188,6 +1025,10 @@ export const GoogleSheetTrackerView: React.FC<GoogleSheetTrackerViewProps> = ({
               onAddNewCustomer={onAddNewCustomer}
               syncState={syncState}
               onSyncNow={handleSyncUpdatesPrompt}
+              sharedCustomInsurers={sharedCustomInsurers}
+              onAddCustomInsurer={onAddCustomInsurer}
+              cloudSyncActive={cloudSyncActive}
+              autoSheetPushActive={autoSheetPushActive}
               isDarkMode={isDarkMode}
             />
           </div>

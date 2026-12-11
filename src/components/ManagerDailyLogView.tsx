@@ -32,12 +32,49 @@ interface ManagerDailyLogViewProps {
   partners: Partner[];
   practitioners?: Practitioner[];
   procedures?: ClinicProcedure[];
-  onAddNewBooking: (booking: ServiceBooking) => void;
+  onAddNewBooking: (booking: ServiceBooking, newlyRegisteredCustomer?: Customer) => void;
   onAddNewCustomer: (customer: Customer) => void;
   syncState: GoogleSheetSyncState;
   onSyncNow: () => void;
+  sharedCustomInsurers?: string[];
+  onAddCustomInsurer?: (name: string) => void;
+  cloudSyncActive?: boolean;
+  autoSheetPushActive?: boolean;
   isDarkMode?: boolean;
 }
+
+const round2 = (n: number): number => Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+
+const parseDecimalInput = (raw: string): number => {
+  const normalized = String(raw || '').replace(',', '.').trim();
+  if (!normalized) return 0;
+  const parsed = parseFloat(normalized);
+  return Number.isFinite(parsed) && parsed >= 0 ? round2(parsed) : 0;
+};
+
+// Allows typing exact decimal values using EITHER dot (143.47) OR comma (143,47) in any browser/locale
+const sanitizeDecimalDraft = (raw: string): string => {
+  const cleaned = String(raw || '').replace(/[^0-9.,]/g, '');
+  let sepSeen = false;
+  let result = '';
+  let decimals = 0;
+  for (const ch of cleaned) {
+    if (ch === '.' || ch === ',') {
+      if (!sepSeen) {
+        sepSeen = true;
+        result += ch;
+      }
+    } else if (sepSeen) {
+      if (decimals < 2) {
+        result += ch;
+        decimals += 1;
+      }
+    } else {
+      result += ch;
+    }
+  }
+  return result;
+};
 
 export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
   bookings,
@@ -49,6 +86,10 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
   onAddNewCustomer,
   syncState,
   onSyncNow,
+  sharedCustomInsurers = [],
+  onAddCustomInsurer,
+  cloudSyncActive = false,
+  autoSheetPushActive = false,
   isDarkMode = false,
 }) => {
   const todayStr = new Date().toISOString().split('T')[0];
@@ -166,10 +207,17 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
   });
   const [bookingDate, setBookingDate] = useState(todayStr);
   const [durationMinutes, setDurationMinutes] = useState(() => defaultProcedure?.durationMinutes ?? 60);
-  const [priceCAD, setPriceCAD] = useState(() => defaultProcedure?.priceCAD ?? 120);
-  const [insuranceBilledCAD, setInsuranceBilledCAD] = useState(
-    () => defaultProcedure?.typicalInsuranceBillingCAD ?? 120
+  const [priceInput, setPriceInput] = useState(() =>
+    String(round2(defaultProcedure?.priceCAD ?? 120))
   );
+  const [insuranceInput, setInsuranceInput] = useState(() =>
+    String(round2(defaultProcedure?.typicalInsuranceBillingCAD ?? 120))
+  );
+  const [copayInput, setCopayInput] = useState(() => {
+    const p = round2(defaultProcedure?.priceCAD ?? 120);
+    const ins = round2(defaultProcedure?.typicalInsuranceBillingCAD ?? 120);
+    return String(round2(Math.max(0, p - ins)));
+  });
   const [status, setStatus] = useState<'Completed' | 'Upcoming'>('Completed');
   const [autoRegisterCustomer, setAutoRegisterCustomer] = useState(false);
   const [patientPhone, setPatientPhone] = useState('');
@@ -226,6 +274,7 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
       extras.push({ value: clean, label: clean });
     };
 
+    for (const c of sharedCustomInsurers) addUnique(c);
     for (const c of customInsurers) addUnique(c);
     for (const cust of customers) addUnique(cust.insuranceProvider);
 
@@ -234,7 +283,7 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
       ...extras,
       { value: 'None / Self-Pay', label: 'None / Self-Pay (Self-Pay)' },
     ];
-  }, [customInsurers, customers]);
+  }, [sharedCustomInsurers, customInsurers, customers]);
 
   const handleSaveNewInsurance = (rawName?: string): string | null => {
     const clean = (rawName ?? newInsuranceInput).trim();
@@ -247,6 +296,7 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
       setCustomInsurers((prev) =>
         prev.some((x) => x.toLowerCase() === finalName.toLowerCase()) ? prev : [...prev, finalName]
       );
+      onAddCustomInsurer?.(finalName);
     }
     setInsuranceProvider(finalName);
     setNewInsuranceInput('');
@@ -296,8 +346,11 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
       if (nextProc) {
         setServiceTitle(nextProc.name);
         setServiceCategory(nextProc.category);
-        setPriceCAD(nextProc.priceCAD);
-        setInsuranceBilledCAD(nextProc.typicalInsuranceBillingCAD);
+        const p = round2(nextProc.priceCAD);
+        const ins = round2(nextProc.typicalInsuranceBillingCAD);
+        setPriceInput(String(p));
+        setInsuranceInput(String(ins));
+        setCopayInput(String(round2(Math.max(0, p - ins))));
         setDurationMinutes(nextProc.durationMinutes);
       }
     }
@@ -323,8 +376,30 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
   const [visibleRows, setVisibleRows] = useState(150);
   const [formSuccessMessage, setFormSuccessMessage] = useState<string | null>(null);
 
-  // Derived Copay
-  const calculatedPatientPaid = Math.max(0, priceCAD - insuranceBilledCAD);
+  // Two-way decimal currency handlers (supports exact cents with dot OR comma, e.g. 143.47 or 143,47)
+  const handleTotalPriceChange = (raw: string) => {
+    const draft = sanitizeDecimalDraft(raw);
+    setPriceInput(draft);
+    const total = parseDecimalInput(draft);
+    const ins = parseDecimalInput(insuranceInput);
+    setCopayInput(round2(Math.max(0, total - ins)).toFixed(2));
+  };
+
+  const handleInsuranceBilledChange = (raw: string) => {
+    const draft = sanitizeDecimalDraft(raw);
+    setInsuranceInput(draft);
+    const total = parseDecimalInput(priceInput);
+    const ins = parseDecimalInput(draft);
+    setCopayInput(round2(Math.max(0, total - ins)).toFixed(2));
+  };
+
+  const handleCopayChange = (raw: string) => {
+    const draft = sanitizeDecimalDraft(raw);
+    setCopayInput(draft);
+    const total = parseDecimalInput(priceInput);
+    const copay = parseDecimalInput(draft);
+    setInsuranceInput(round2(Math.max(0, total - copay)).toFixed(2));
+  };
 
   // Historical clinician filter list: active roster first + any historical ClinicSense names in bookings
   const tableClinicianOptions = useMemo(() => {
@@ -348,8 +423,11 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
   const applyProcedureSelection = (proc: ClinicProcedure) => {
     setServiceTitle(proc.name);
     setServiceCategory(proc.category);
-    setPriceCAD(proc.priceCAD);
-    setInsuranceBilledCAD(proc.typicalInsuranceBillingCAD);
+    const p = round2(proc.priceCAD);
+    const ins = round2(proc.typicalInsuranceBillingCAD);
+    setPriceInput(String(p));
+    setInsuranceInput(String(ins));
+    setCopayInput(String(round2(Math.max(0, p - ins))));
     setDurationMinutes(proc.durationMinutes);
     const eligible = getEligiblePractitioners(proc);
     if (
@@ -408,26 +486,12 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
     const existingCustomer = customers.find(
       (c) => c.name.trim().toLowerCase() === customerName.trim().toLowerCase()
     );
-    const newId = `b-${Date.now().toString().slice(-4)}`;
+    const uidSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const newId = `b-${uidSuffix}`;
 
-    const newBooking: ServiceBooking = {
-      id: newId,
-      customerId: existingCustomer?.id || `c-${Date.now().toString().slice(-4)}`,
-      customerName: customerName.trim(),
-      partnerId: selectedOrigin.id,
-      partnerName: selectedOrigin.name,
-      serviceCategory,
-      serviceTitle,
-      bookingDate,
-      durationMinutes: Number(durationMinutes) || 60,
-      therapist,
-      priceCAD: Number(priceCAD) || 0,
-      insuranceBilledCAD: Number(insuranceBilledCAD) || 0,
-      patientPaidCAD: calculatedPatientPaid,
-      status,
-    };
-
-    onAddNewBooking(newBooking);
+    const finalPriceCAD = parseDecimalInput(priceInput);
+    const finalInsuranceCAD = parseDecimalInput(insuranceInput);
+    const finalCopayCAD = parseDecimalInput(copayInput);
 
     // Auto-save any newly typed insurance provider if user submitted directly
     let resolvedInsuranceProvider = insuranceProvider || 'None / Self-Pay';
@@ -436,9 +500,26 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
       if (saved) resolvedInsuranceProvider = saved;
     }
 
-    // Auto-register new customer if requested
+    const newBooking: ServiceBooking = {
+      id: newId,
+      customerId: existingCustomer?.id || `c-${uidSuffix}`,
+      customerName: customerName.trim(),
+      partnerId: selectedOrigin.id,
+      partnerName: selectedOrigin.name,
+      serviceCategory,
+      serviceTitle,
+      bookingDate,
+      durationMinutes: Number(durationMinutes) || 60,
+      therapist,
+      priceCAD: finalPriceCAD,
+      insuranceBilledCAD: finalInsuranceCAD,
+      patientPaidCAD: finalCopayCAD,
+      status,
+    };
+
+    let newlyRegisteredCustomer: Customer | undefined;
     if (autoRegisterCustomer && !existingCustomer) {
-      onAddNewCustomer({
+      newlyRegisteredCustomer = {
         id: newBooking.customerId,
         name: customerName.trim(),
         email: patientEmail.trim(),
@@ -453,7 +534,7 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
         firstVisitDate: bookingDate,
         lastVisitDate: bookingDate,
         totalVisits: 1,
-        totalSpendCAD: Number(priceCAD) || 0,
+        totalSpendCAD: finalPriceCAD,
         preferredService: serviceCategory,
         insuranceProvider: resolvedInsuranceProvider,
         status: 'Active',
@@ -462,11 +543,22 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
         frequencyScore: 1,
         monetaryScore: 2,
         rfmSegment: 'Recent Customers',
-      });
+      };
     }
 
-    setFormSuccessMessage(`Appointment for "${customerName}" logged successfully!`);
-    setTimeout(() => setFormSuccessMessage(null), 3000);
+    onAddNewBooking(newBooking, newlyRegisteredCustomer);
+
+    const syncSuffix =
+      cloudSyncActive && autoSheetPushActive
+        ? ' — synced live to Cloud & Google Sheet!'
+        : cloudSyncActive
+        ? ' — synced live to Wellthera Cloud!'
+        : autoSheetPushActive
+        ? ' — auto-saved to Google Sheet!'
+        : '!';
+
+    setFormSuccessMessage(`Appointment for "${customerName.trim()}" logged${syncSuffix}`);
+    setTimeout(() => setFormSuccessMessage(null), 4000);
 
     // Reset customer name
     setCustomerName('');
@@ -632,20 +724,9 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
                 Front Desk Quick Log (Patient Checkout)
               </h3>
               <p className="text-[11px] opacity-75">
-                Log visits in under 10 seconds upon session completion
+                Log visits in under 10 seconds upon session completion — syncs automatically to the cloud
               </p>
             </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={onSyncNow}
-              disabled={syncState.isSyncing}
-              className="px-3.5 py-1.5 bg-[#686e4a] hover:bg-[#52573a] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncState.isSyncing ? 'animate-spin' : ''}`} />
-              <span>{syncState.isSyncing ? 'Syncing...' : 'Sync to Sheet'}</span>
-            </button>
           </div>
         </div>
 
@@ -795,15 +876,20 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
               />
             </div>
 
-            {/* Price CAD */}
+            {/* Price CAD (supports exact decimals with dot or comma, e.g. 143.47 or 143,47) */}
             <div className="space-y-1">
               <label className="font-semibold block">Total Value (CAD)</label>
               <input
-                type="number"
-                min="0"
-                step="5"
-                value={priceCAD}
-                onChange={(e) => setPriceCAD(Number(e.target.value))}
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                value={priceInput}
+                onChange={(e) => handleTotalPriceChange(e.target.value)}
+                onBlur={() => {
+                  if (priceInput.trim() !== '') {
+                    setPriceInput(parseDecimalInput(priceInput).toFixed(2));
+                  }
+                }}
                 className={`w-full px-3 py-2 rounded-xl border text-xs font-mono transition-colors focus:outline-hidden focus:ring-1 focus:ring-[#686e4a] ${
                   isDarkMode
                     ? 'bg-[#14160e] border-[#292e1e] text-[#f9f8f5]'
@@ -812,15 +898,20 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
               />
             </div>
 
-            {/* Insurance CAD */}
+            {/* Insurance CAD (supports exact decimals with dot or comma, e.g. 136.31 or 136,31) */}
             <div className="space-y-1">
               <label className="font-semibold block">Insurance Billed CAD</label>
               <input
-                type="number"
-                min="0"
-                step="5"
-                value={insuranceBilledCAD}
-                onChange={(e) => setInsuranceBilledCAD(Number(e.target.value))}
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                value={insuranceInput}
+                onChange={(e) => handleInsuranceBilledChange(e.target.value)}
+                onBlur={() => {
+                  if (insuranceInput.trim() !== '') {
+                    setInsuranceInput(parseDecimalInput(insuranceInput).toFixed(2));
+                  }
+                }}
                 className={`w-full px-3 py-2 rounded-xl border text-xs font-mono transition-colors focus:outline-hidden focus:ring-1 focus:ring-[#686e4a] ${
                   isDarkMode
                     ? 'bg-[#14160e] border-[#292e1e] text-[#f9f8f5]'
@@ -829,20 +920,28 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
               />
             </div>
 
-            {/* Patient Copay (Calculated) */}
+            {/* Patient Copay CAD (editable decimal with dot or comma, synced two-way with Insurance Billed) */}
             <div className="space-y-1">
               <label className="font-bold block text-indigo-700 dark:text-indigo-300">
                 Patient Copay CAD
               </label>
-              <div
-                className={`w-full px-3 py-2 rounded-xl border text-xs font-mono font-bold ${
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                value={copayInput}
+                onChange={(e) => handleCopayChange(e.target.value)}
+                onBlur={() => {
+                  if (copayInput.trim() !== '') {
+                    setCopayInput(parseDecimalInput(copayInput).toFixed(2));
+                  }
+                }}
+                className={`w-full px-3 py-2 rounded-xl border text-xs font-mono font-bold transition-colors focus:outline-hidden focus:ring-1 focus:ring-indigo-500 ${
                   isDarkMode
                     ? 'bg-[#14160e] border-indigo-800 text-indigo-300'
                     : 'bg-indigo-50 border-indigo-200 text-indigo-950'
                 }`}
-              >
-                ${calculatedPatientPaid}
-              </div>
+              />
             </div>
           </div>
 
@@ -1055,17 +1154,6 @@ export const ManagerDailyLogView: React.FC<ManagerDailyLogViewProps> = ({
               Showing {Math.min(visibleRows, filteredBookings.length).toLocaleString()} of{' '}
               {filteredBookings.length.toLocaleString()} records
             </span>
-            <button
-              onClick={handleExportManagerCsv}
-              className={`px-3 py-1.5 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                isDarkMode
-                  ? 'bg-[#1c2015] border-[#292e1e] text-[#c7ccaa] hover:bg-[#252a1c]'
-                  : 'bg-[#ffffff] border-[#e7e3da] text-[#52573a] hover:bg-[#f0ede6]'
-              }`}
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export CSV</span>
-            </button>
           </div>
         </div>
 

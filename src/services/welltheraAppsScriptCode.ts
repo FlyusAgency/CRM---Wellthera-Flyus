@@ -57,8 +57,8 @@ export function generateWelltheraAppsScript(
   return `/**
  * =========================================================================
  * WELLTHERA INTEGRATED HEALTH — GOOGLE SHEETS SETUP & AUTOMATION
- * Version: 5.2 — FULL 3-REPORT CLINICSENSE RECONCILIATION (${customers.length.toLocaleString()} PATIENTS, ${bookings.length.toLocaleString()} APPOINTMENTS),
- * VERIFIED TEAM (${practitioners.filter((p) => p.status === 'Active').length} ACTIVE PRACTITIONERS) & CLINICAL CATALOG (${procedures.filter((p) => p.status !== 'Inactive').length} PROCEDURES)
+ * Version: 5.3 — FULL 3-REPORT CLINICSENSE RECONCILIATION (${customers.length.toLocaleString()} PATIENTS, ${bookings.length.toLocaleString()} APPOINTMENTS),
+ * AUTO-SAVE BOOKING WEBHOOK, VERIFIED TEAM (${practitioners.filter((p) => p.status === 'Active').length} ACTIVE PRACTITIONERS) & CLINICAL CATALOG (${procedures.filter((p) => p.status !== 'Inactive').length} PROCEDURES)
  *
  * Target Google Drive Folder:
  * ${DEFAULT_TARGET_DRIVE_FOLDER_URL}
@@ -1160,9 +1160,10 @@ function doGet(e) {
     if (e && e.parameter && e.parameter.action === 'ping') {
       return ContentService.createTextOutput(JSON.stringify({
         status: 'success',
-        version: '5.0',
+        version: '5.3',
         supportsFullSync: true,
-        message: 'Wellthera Apps Script v5.0 GET endpoint is online.',
+        supportsAutoBooking: true,
+        message: 'Wellthera Apps Script v5.3 GET endpoint is online.',
         timestamp: new Date().toISOString()
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -1188,24 +1189,90 @@ function doPost(e) {
     if (payload.action === 'ping') {
       return ContentService.createTextOutput(JSON.stringify({
         status: 'success',
-        version: '5.0',
+        version: '5.3',
         supportsFullSync: true,
-        message: 'Wellthera Apps Script v5.0 POST Webhook is active and ready for 2-way sync!',
+        supportsAutoBooking: true,
+        message: 'Wellthera Apps Script v5.3 POST Webhook is active and ready for instant auto-save & 2-way sync!',
         timestamp: new Date().toISOString()
       })).setMimeType(ContentService.MimeType.JSON);
     }
     
-    // 1. Action: Add Booking
+    // 1. Action: Auto-Save Single Booking (+ Upsert Patient in Customers & RFM)
     if (payload.action === 'addBooking' && payload.booking) {
       const b = payload.booking;
       const sheet = ss.getSheetByName('Services & Bookings Log') || ss.getSheetByName('Bookings');
+      let duplicateFound = false;
       if (sheet) {
-        sheet.appendRow([
-          b.id, b.bookingDate, b.customerName, b.partnerName, b.serviceCategory,
-          b.serviceTitle, b.therapist, b.durationMinutes, b.priceCAD,
-          b.insuranceBilledCAD, b.patientPaidCAD, b.status
-        ]);
+        const lastRow = sheet.getLastRow();
+        if (lastRow >= 2 && b.id) {
+          const existingIds = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+          for (var idx = 0; idx < existingIds.length; idx++) {
+            if (String(existingIds[idx][0]).trim() === String(b.id).trim()) {
+              duplicateFound = true;
+              break;
+            }
+          }
+        }
+        if (!duplicateFound) {
+          sheet.appendRow([
+            b.id || '', b.bookingDate || '', b.customerName || '', b.partnerName || 'No partner',
+            b.serviceCategory || '', b.serviceTitle || '', b.therapist || '',
+            Number(b.durationMinutes) || 60, Number(b.priceCAD) || 0,
+            Number(b.insuranceBilledCAD) || 0, Number(b.patientPaidCAD) || 0, b.status || 'Completed'
+          ]);
+          const appendedRow = sheet.getLastRow();
+          sheet.getRange(appendedRow, 2, 1, 1).setNumberFormat('yyyy-mm-dd');
+          sheet.getRange(appendedRow, 9, 1, 3).setNumberFormat('$#,##0.00');
+        }
       }
+
+      // Also upsert customer metrics / new patient profile in Customers & RFM if provided
+      if (payload.customer) {
+        const c = payload.customer;
+        const custSheet = ss.getSheetByName('Customers & RFM') || ss.getSheetByName('Customers');
+        if (custSheet) {
+          const cRowValues = [
+            c.id || '', c.name || '', c.email || '', c.phone || '',
+            c.partnerName || 'No partner', c.referralCode || 'DIRECT',
+            c.firstVisitDate || '', c.lastVisitDate || '', Number(c.totalVisits) || 1,
+            Number(c.totalSpendCAD) || 0, c.preferredService || '', c.insuranceProvider || 'None / Self-Pay',
+            c.status || 'Active', Number(c.recencyDays) || 0, Number(c.recencyScore) || 5,
+            Number(c.frequencyScore) || 1, Number(c.monetaryScore) || 2, c.rfmSegment || 'Recent Customers'
+          ];
+          const cLastRow = custSheet.getLastRow();
+          var matchedRow = -1;
+          if (cLastRow >= 2) {
+            const idAndName = custSheet.getRange(2, 1, cLastRow - 1, 2).getValues();
+            const targetId = String(c.id || '').trim().toLowerCase();
+            const targetName = String(c.name || '').trim().toLowerCase();
+            for (var r = 0; r < idAndName.length; r++) {
+              const rowId = String(idAndName[r][0] || '').trim().toLowerCase();
+              const rowName = String(idAndName[r][1] || '').trim().toLowerCase();
+              if ((targetId && rowId === targetId) || (targetName && rowName === targetName)) {
+                matchedRow = r + 2;
+                break;
+              }
+            }
+          }
+          if (matchedRow > 0) {
+            custSheet.getRange(matchedRow, 1, 1, cRowValues.length).setValues([cRowValues]);
+            custSheet.getRange(matchedRow, 10, 1, 1).setNumberFormat('$#,##0.00');
+          } else {
+            custSheet.appendRow(cRowValues);
+            const newCustRow = custSheet.getLastRow();
+            custSheet.getRange(newCustRow, 10, 1, 1).setNumberFormat('$#,##0.00');
+          }
+        }
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({
+        status: 'success',
+        duplicate: duplicateFound,
+        message: duplicateFound
+          ? 'Booking ' + b.id + ' was already recorded in Google Sheet.'
+          : 'Booking ' + b.id + ' automatically saved to Google Sheet!',
+        timestamp: new Date().toISOString()
+      })).setMimeType(ContentService.MimeType.JSON);
     }
 
     // 2. Action: Full Sync Data from Dashboard (writes all tabs from portal payload)

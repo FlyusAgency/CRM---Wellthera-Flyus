@@ -756,6 +756,59 @@ export async function syncDataViaAppsScript(
 }
 
 /**
+ * Lightweight automatic push of a single newly logged booking (+ optional updated patient)
+ * directly to Google Sheets via Apps Script (~1 KB payload instead of full-database sync).
+ */
+export async function appendBookingViaAppsScript(
+  webAppUrl: string,
+  booking: ServiceBooking,
+  customer?: Customer
+): Promise<{ success: boolean; message: string }> {
+  const validation = validateAppsScriptUrl(webAppUrl);
+  if (!validation.valid) {
+    return {
+      success: false,
+      message: validation.error || 'Invalid Apps Script Webhook URL.',
+    };
+  }
+
+  try {
+    const response = await fetch(validation.normalizedUrl, {
+      method: 'POST',
+      mode: 'cors',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'addBooking',
+        booking,
+        customer: customer || null,
+      }),
+    });
+
+    const resJson = await parseAppsScriptResponse(response, 'POST');
+    if (resJson.status === 'error') {
+      return {
+        success: false,
+        message: resJson.message || 'Apps Script reported an error saving booking.',
+      };
+    }
+
+    return {
+      success: resJson.status === 'success',
+      message: resJson.message || 'Booking automatically saved to Google Sheet!',
+    };
+  } catch (err: any) {
+    console.warn('Auto-append booking to Google Sheet failed:', err);
+    return {
+      success: false,
+      message: err?.message || 'Network error pushing booking to Google Sheet.',
+    };
+  }
+}
+
+/**
  * Pulls the latest data from Google Sheets via Webhook (Google Apps Script).
  * Enables new visits, patients, and partners registered in the Spreadsheet
  * to automatically appear in the primary Dashboard without reloading the page!

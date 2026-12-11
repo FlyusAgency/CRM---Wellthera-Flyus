@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { User } from 'firebase/auth';
 import {
   Customer,
@@ -29,8 +29,26 @@ import {
   computeRfmSegment,
 } from './data/initialData';
 import { initAuth, googleSignIn, logout } from './services/firebaseAuth';
+import {
+  subscribeClinicCloudData,
+  saveBookingToCloud,
+  saveCustomerToCloud,
+  savePartnerToCloud,
+  deletePartnerFromCloud,
+  savePractitionerToCloud,
+  deletePractitionerFromCloud,
+  saveProcedureToCloud,
+  deleteProcedureFromCloud,
+  saveClinicSettingsToCloud,
+  detectUnsyncedLocalDelta,
+  uploadLocalDeltaToCloud,
+  mergeBookingsWithCloud,
+  mergeCustomersWithCloud,
+} from './services/clinicCloudSync';
 import { PowerBIHeader, ActiveTab } from './components/PowerBIHeader';
 import { SlicerBar } from './components/SlicerBar';
+import { CloudSyncBanner } from './components/CloudSyncBanner';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
 import { OkrDashboard } from './components/OkrDashboard';
 import { PartnerRoiDashboard } from './components/PartnerRoiDashboard';
@@ -41,13 +59,15 @@ import { GoogleSheetTrackerView } from './components/GoogleSheetTrackerView';
 import { WelltheraLogo } from './components/WelltheraLogo';
 import { SetupInstructionsModal } from './components/SetupInstructionsModal';
 import {
-  fetchSheetDataViaAppsScript,
   pullLatestDataFromSpreadsheet,
   parseSpreadsheetIdFromInput,
+  appendBookingViaAppsScript,
+  downloadCompleteJsonPackage,
+  validateAppsScriptUrl,
 } from './services/googleSheets';
 import { GatekeeperLogin } from './components/GatekeeperLogin';
 
-export default function App() {
+function AppContent() {
   // Gatekeeper protection state for Vercel public deployment
   const [isGatekeeperUnlocked, setIsGatekeeperUnlocked] = useState<boolean>(() => {
     try {
@@ -66,10 +86,33 @@ export default function App() {
   // Help & Setup Guide Modal state
   const [isHelpOpen, setIsHelpOpen] = useState(false);
 
-  // Authentication State (per workspace integration skill)
+  // Authentication & Real-Time Cloud Sync State
   const [user, setUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [isLoadingAuth, setIsLoadingAuth] = useState(false);
+
+  const [cloudConnected, setCloudConnected] = useState(false);
+  const [cloudPermissionError, setCloudPermissionError] = useState<string | null>(null);
+  const [cloudStatusMessage, setCloudStatusMessage] = useState<string | null>(null);
+  const [isUploadingLocalDelta, setIsUploadingLocalDelta] = useState(false);
+  const [cloudBookings, setCloudBookings] = useState<ServiceBooking[]>([]);
+  const [cloudCustomers, setCloudCustomers] = useState<Customer[]>([]);
+  const [sharedCustomInsurers, setSharedCustomInsurers] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('wellthera_custom_insurers_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
+  const lastCloudSettingsSignatureRef = useRef<string>('');
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
@@ -509,20 +552,246 @@ export default function App() {
     searchQuery: '',
   });
 
-  // Initialize Firebase Auth listener
+  // Initialize Firebase Auth listener (keeps user signed in across reloads for live Cloud Sync)
   useEffect(() => {
     const unsubscribe = initAuth(
       (currentUser, token) => {
         setUser(currentUser);
         setAccessToken(token);
+        setAuthReady(true);
       },
       () => {
         setUser(null);
         setAccessToken(null);
+        setAuthReady(true);
       }
     );
     return () => unsubscribe();
   }, []);
+
+  // Subscribe to real-time Wellthera Cloud Sync (Firestore) whenever signed in
+  // NEVER overwrites unsynced local Front Desk records — always union-merges safely.
+  useEffect(() => {
+    if (!authReady || !user) {
+      setCloudConnected(false);
+      setCloudPermissionError(null);
+      setCloudBookings([]);
+      setCloudCustomers([]);
+      return;
+    }
+
+    const unsubscribe = subscribeClinicCloudData(user, {
+      onBookings: (remoteBookings) => {
+        setCloudConnected(true);
+        setCloudPermissionError(null);
+        setCloudBookings(remoteBookings);
+        if (remoteBookings.length > 0) {
+          setBookings((prev) => mergeBookingsWithCloud(initialBookings, prev, remoteBookings));
+        }
+      },
+      onCustomers: (remoteCustomers) => {
+        setCloudConnected(true);
+        setCloudPermissionError(null);
+        setCloudCustomers(remoteCustomers);
+        if (remoteCustomers.length > 0) {
+          setCustomers((prev) => mergeCustomersWithCloud(initialCustomers, prev, remoteCustomers));
+        }
+      },
+      onPartners: (remotePartners) => {
+        if (remotePartners.length > 0) {
+          setPartners((prev) => {
+            const byId = new Map<string, Partner>(prev.map((p) => [p.id, p]));
+            for (const rp of remotePartners) {
+              if (rp && rp.id) byId.set(rp.id, rp);
+            }
+            return Array.from(byId.values());
+          });
+        }
+      },
+      onPractitioners: (remotePractitioners) => {
+        if (remotePractitioners.length > 0) {
+          setPractitioners(
+            [...remotePractitioners].sort((a, b) => a.id.localeCompare(b.id))
+          );
+        }
+      },
+      onProcedures: (remoteProcedures) => {
+        if (remoteProcedures.length > 0) {
+          setProcedures([...remoteProcedures].sort((a, b) => a.id.localeCompare(b.id)));
+        }
+      },
+      onSettings: (settings) => {
+        if (!settings) return;
+        const incomingInsurers = Array.isArray(settings.customInsurers)
+          ? settings.customInsurers
+          : [];
+        if (incomingInsurers.length > 0) {
+          setSharedCustomInsurers((prev) => {
+            const seen = new Set(prev.map((x) => x.toLowerCase()));
+            const merged = [...prev];
+            for (const ins of incomingInsurers) {
+              const clean = ins.trim();
+              if (clean && !seen.has(clean.toLowerCase())) {
+                seen.add(clean.toLowerCase());
+                merged.push(clean);
+              }
+            }
+            try {
+              localStorage.setItem('wellthera_custom_insurers_v1', JSON.stringify(merged));
+            } catch {
+              // ignore storage errors
+            }
+            return merged;
+          });
+        }
+
+        if (settings.appsScriptUrl || settings.sheetUrl || settings.sheetId) {
+          const sig = JSON.stringify({
+            sheetId: settings.sheetId || '',
+            sheetUrl: settings.sheetUrl || '',
+            appsScriptUrl: settings.appsScriptUrl || '',
+          });
+          lastCloudSettingsSignatureRef.current = sig;
+          setSyncState((prev) => ({
+            ...prev,
+            sheetId: settings.sheetId || prev.sheetId,
+            sheetUrl: settings.sheetUrl || prev.sheetUrl,
+            appsScriptUrl: settings.appsScriptUrl || prev.appsScriptUrl,
+            syncMode: settings.appsScriptUrl ? 'appscript' : prev.syncMode,
+          }));
+        }
+      },
+      onPermissionDenied: (msg) => {
+        setCloudConnected(false);
+        setCloudPermissionError(msg);
+      },
+      onError: (err) => {
+        console.warn('Cloud sync listener error:', err);
+        setCloudStatusMessage('Cloud sync reconnecting...');
+      },
+    });
+
+    return () => unsubscribe();
+  }, [authReady, user?.uid]);
+
+  // Share locally configured Sheet URL / Webhook URL across all clinic PCs via Firestore
+  useEffect(() => {
+    if (!user || !cloudConnected || cloudPermissionError) return;
+    const sheetId = syncState.sheetId || '';
+    const sheetUrl = syncState.sheetUrl || '';
+    const appsScriptUrl = syncState.appsScriptUrl || '';
+    if (!sheetId && !sheetUrl && !appsScriptUrl) return;
+
+    const sig = JSON.stringify({ sheetId, sheetUrl, appsScriptUrl });
+    if (sig === lastCloudSettingsSignatureRef.current) return;
+    lastCloudSettingsSignatureRef.current = sig;
+
+    saveClinicSettingsToCloud(
+      {
+        sheetId,
+        sheetUrl,
+        appsScriptUrl,
+        customInsurers: sharedCustomInsurers,
+        autoPushBookingsToSheet: true,
+      },
+      user.uid
+    ).catch((err) => console.warn('Failed to share clinic settings to cloud:', err));
+  }, [
+    user?.uid,
+    cloudConnected,
+    cloudPermissionError,
+    syncState.sheetId,
+    syncState.sheetUrl,
+    syncState.appsScriptUrl,
+  ]);
+
+  // Detect any local Front Desk entries not yet uploaded to Cloud (Zero Data Loss)
+  const unsyncedLocalDelta = useMemo(
+    () =>
+      detectUnsyncedLocalDelta(
+        bookings,
+        customers,
+        initialBookings,
+        initialCustomers,
+        cloudBookings,
+        cloudCustomers
+      ),
+    [bookings, customers, cloudBookings, cloudCustomers]
+  );
+
+  const autoSheetPushActive = useMemo(() => {
+    if (!syncState.appsScriptUrl) return false;
+    return validateAppsScriptUrl(syncState.appsScriptUrl).valid;
+  }, [syncState.appsScriptUrl]);
+
+  const handleUploadLocalDelta = async () => {
+    if (!user || !cloudConnected || cloudPermissionError) return;
+    setIsUploadingLocalDelta(true);
+    setCloudStatusMessage(null);
+    try {
+      const result = await uploadLocalDeltaToCloud(
+        unsyncedLocalDelta.unsyncedBookings,
+        unsyncedLocalDelta.unsyncedCustomers,
+        partners,
+        {
+          sheetId: syncState.sheetId || '',
+          sheetUrl: syncState.sheetUrl || '',
+          appsScriptUrl: syncState.appsScriptUrl || '',
+          customInsurers: sharedCustomInsurers,
+          autoPushBookingsToSheet: true,
+        },
+        user.uid
+      );
+      setCloudStatusMessage(
+        `Uploaded ${result.bookingsUploaded} appointment(s) & ${result.customersUploaded} patient update(s) to Cloud!`
+      );
+      setTimeout(() => setCloudStatusMessage(null), 6000);
+    } catch (err: any) {
+      console.error('Upload local delta failed:', err);
+      setCloudStatusMessage(`Upload error: ${err?.message || 'Please try again'}`);
+    } finally {
+      setIsUploadingLocalDelta(false);
+    }
+  };
+
+  const handleDownloadBackup = () => {
+    downloadCompleteJsonPackage({
+      customers,
+      partners,
+      bookings,
+      cacChannels,
+      practitioners,
+      procedures,
+      okrPlans,
+    });
+  };
+
+  const handleAddCustomInsurer = (insurerName: string) => {
+    const clean = insurerName.trim();
+    if (!clean) return;
+    setSharedCustomInsurers((prev) => {
+      if (prev.some((x) => x.toLowerCase() === clean.toLowerCase())) return prev;
+      const updated = [...prev, clean];
+      try {
+        localStorage.setItem('wellthera_custom_insurers_v1', JSON.stringify(updated));
+      } catch {
+        // ignore storage errors
+      }
+      if (user && cloudConnected && !cloudPermissionError) {
+        saveClinicSettingsToCloud(
+          {
+            sheetId: syncState.sheetId || '',
+            sheetUrl: syncState.sheetUrl || '',
+            appsScriptUrl: syncState.appsScriptUrl || '',
+            customInsurers: updated,
+            autoPushBookingsToSheet: true,
+          },
+          user.uid
+        ).catch((err) => console.warn('Failed to sync custom insurers to cloud:', err));
+      }
+      return updated;
+    });
+  };
 
   const handleSignIn = async () => {
     setIsLoadingAuth(true);
@@ -533,7 +802,7 @@ export default function App() {
         setAccessToken(res.accessToken);
         setSyncState((prev) => ({
           ...prev,
-          syncMessage: `Signed in as ${res.user.displayName || res.user.email}. Ready to sync Google Sheets.`,
+          syncMessage: `Signed in as ${res.user.displayName || res.user.email}. Real-Time Cloud Sync active.`,
         }));
       }
     } catch (err: any) {
@@ -547,9 +816,11 @@ export default function App() {
     await logout();
     setUser(null);
     setAccessToken(null);
+    setCloudConnected(false);
+    setCloudPermissionError(null);
     setSyncState((prev) => ({
       ...prev,
-      syncMessage: 'Signed out from Google account. Linked Sheet reference preserved.',
+      syncMessage: 'Signed out from Google account. Local data and Sheet reference preserved.',
     }));
   };
 
@@ -656,6 +927,12 @@ export default function App() {
     const nextCustomers = [enriched, ...customers];
     setCustomers(nextCustomers);
     setPartners((prev) => recomputePartnerMetrics(prev, nextCustomers, bookings));
+
+    if (user && cloudConnected && !cloudPermissionError) {
+      saveCustomerToCloud(enriched, user.uid).catch((err) =>
+        console.warn('Cloud customer save failed:', err)
+      );
+    }
   };
 
   // Partner assignment to customer (even after creation/import)
@@ -686,15 +963,18 @@ export default function App() {
     });
 
     let nextBookings = bookings;
+    const updatedBookingsForCloud: ServiceBooking[] = [];
     if (updatePastBookings && targetCustomer) {
       const custNameLower = targetCustomer.name.toLowerCase();
       nextBookings = bookings.map((b) => {
         if (b.customerId === customerId || b.customerName.toLowerCase() === custNameLower) {
-          return {
+          const updatedB = {
             ...b,
             partnerId,
             partnerName,
           };
+          updatedBookingsForCloud.push(updatedB);
+          return updatedB;
         }
         return b;
       });
@@ -703,6 +983,19 @@ export default function App() {
 
     setCustomers(nextCustomers);
     setPartners((prev) => recomputePartnerMetrics(prev, nextCustomers, nextBookings));
+
+    if (user && cloudConnected && !cloudPermissionError) {
+      if (targetCustomer) {
+        saveCustomerToCloud(targetCustomer, user.uid).catch((err) =>
+          console.warn('Cloud customer partner update failed:', err)
+        );
+      }
+      for (const ub of updatedBookingsForCloud.slice(0, 50)) {
+        saveBookingToCloud(ub, user.uid).catch((err) =>
+          console.warn('Cloud booking partner update failed:', err)
+        );
+      }
+    }
   };
 
   // Partner assignment to individual booking
@@ -711,24 +1004,37 @@ export default function App() {
     partnerId: string,
     partnerName: string
   ) => {
+    let updatedBooking: ServiceBooking | undefined;
     const nextBookings = bookings.map((b) => {
       if (b.id === bookingId) {
-        return {
+        updatedBooking = {
           ...b,
           partnerId,
           partnerName,
         };
+        return updatedBooking;
       }
       return b;
     });
     setBookings(nextBookings);
     setPartners((prev) => recomputePartnerMetrics(prev, customers, nextBookings));
+
+    if (updatedBooking && user && cloudConnected && !cloudPermissionError) {
+      saveBookingToCloud(updatedBooking, user.uid).catch((err) =>
+        console.warn('Cloud booking update failed:', err)
+      );
+    }
   };
 
   // Add partner handler
   const handleAddNewPartner = (newPartner: Partner) => {
     const nextPartners = [newPartner, ...partners];
     setPartners(recomputePartnerMetrics(nextPartners, customers, bookings));
+    if (user && cloudConnected && !cloudPermissionError) {
+      savePartnerToCloud(newPartner, user.uid).catch((err) =>
+        console.warn('Cloud partner save failed:', err)
+      );
+    }
   };
 
   // Update partner handler
@@ -750,6 +1056,12 @@ export default function App() {
         b.partnerId === updatedPartner.id ? { ...b, partnerName: updatedPartner.name } : b
       )
     );
+
+    if (user && cloudConnected && !cloudPermissionError) {
+      savePartnerToCloud(updatedPartner, user.uid).catch((err) =>
+        console.warn('Cloud partner update failed:', err)
+      );
+    }
   };
 
   // Delete partner handler
@@ -768,69 +1080,160 @@ export default function App() {
     setCustomers(nextCustomers);
     setBookings(nextBookings);
     setPartners(recomputePartnerMetrics(nextPartners, nextCustomers, nextBookings));
+
+    if (user && cloudConnected && !cloudPermissionError) {
+      deletePartnerFromCloud(partnerId).catch((err) =>
+        console.warn('Cloud partner delete failed:', err)
+      );
+    }
   };
 
-  // Add booking handler for clinic manager daily logging
-  const handleAddNewBooking = (newBooking: ServiceBooking) => {
+  // Add booking handler for clinic manager / Front Desk daily logging
+  // Immediately syncs to Wellthera Cloud (Firestore) AND automatically pushes to Google Sheets (~1 KB)
+  const handleAddNewBooking = (
+    newBooking: ServiceBooking,
+    newlyRegisteredCustomer?: Customer
+  ) => {
     const nextBookings = [newBooking, ...bookings];
     setBookings(nextBookings);
 
-    // Automatically update customer's last visit, total visits and spend
-    const nextCustomers = customers.map((c) => {
-      if (
-        c.name.toLowerCase() === newBooking.customerName.toLowerCase() ||
-        c.id === newBooking.customerId
-      ) {
-        const totalVisits = c.totalVisits + 1;
-        const totalSpendCAD = c.totalSpendCAD + newBooking.priceCAD;
-        const { rScore, fScore, mScore, segment } = computeRfmSegment(
-          0,
-          totalVisits,
-          totalSpendCAD
-        );
-        return {
-          ...c,
-          lastVisitDate: newBooking.bookingDate,
-          totalVisits,
-          totalSpendCAD,
-          recencyDays: 0,
-          recencyScore: rScore,
-          frequencyScore: fScore,
-          monetaryScore: mScore,
-          rfmSegment: segment,
-        };
-      }
-      return c;
-    });
+    let affectedCustomer: Customer | undefined;
+    let nextCustomers: Customer[];
+
+    if (newlyRegisteredCustomer) {
+      const { rScore, fScore, mScore, segment } = computeRfmSegment(
+        newlyRegisteredCustomer.recencyDays,
+        newlyRegisteredCustomer.totalVisits,
+        newlyRegisteredCustomer.totalSpendCAD
+      );
+      affectedCustomer = {
+        ...newlyRegisteredCustomer,
+        recencyScore: rScore,
+        frequencyScore: fScore,
+        monetaryScore: mScore,
+        rfmSegment: segment,
+      };
+      nextCustomers = [affectedCustomer, ...customers];
+    } else {
+      // Automatically update existing customer's last visit, total visits and spend
+      nextCustomers = customers.map((c) => {
+        if (
+          c.name.toLowerCase() === newBooking.customerName.toLowerCase() ||
+          c.id === newBooking.customerId
+        ) {
+          const totalVisits = c.totalVisits + 1;
+          const totalSpendCAD = Math.round((c.totalSpendCAD + newBooking.priceCAD) * 100) / 100;
+          const { rScore, fScore, mScore, segment } = computeRfmSegment(
+            0,
+            totalVisits,
+            totalSpendCAD
+          );
+          const updatedC: Customer = {
+            ...c,
+            lastVisitDate: newBooking.bookingDate,
+            totalVisits,
+            totalSpendCAD,
+            recencyDays: 0,
+            recencyScore: rScore,
+            frequencyScore: fScore,
+            monetaryScore: mScore,
+            rfmSegment: segment,
+          };
+          affectedCustomer = updatedC;
+          return updatedC;
+        }
+        return c;
+      });
+    }
 
     setCustomers(nextCustomers);
     setPartners((prev) => recomputePartnerMetrics(prev, nextCustomers, nextBookings));
+
+    // 1. Instant Real-Time Cloud Sync (Firestore -> Management & all clinic PCs < 1s)
+    if (user && cloudConnected && !cloudPermissionError) {
+      saveBookingToCloud(newBooking, user.uid).catch((err) => {
+        console.warn('Cloud booking save failed:', err);
+        setCloudStatusMessage('Saved locally — Cloud sync will retry shortly.');
+      });
+      if (affectedCustomer) {
+        saveCustomerToCloud(affectedCustomer, user.uid).catch((err) =>
+          console.warn('Cloud customer save failed:', err)
+        );
+      }
+    }
+
+    // 2. Automatic lightweight push (~1 KB) to Google Sheet via Apps Script Webhook
+    if (syncState.appsScriptUrl && validateAppsScriptUrl(syncState.appsScriptUrl).valid) {
+      appendBookingViaAppsScript(syncState.appsScriptUrl, newBooking, affectedCustomer).then(
+        (res) => {
+          if (res.success) {
+            setSyncState((prev) => ({
+              ...prev,
+              lastSyncedAt: new Date().toLocaleTimeString(),
+              syncMessage: `Auto-saved "${newBooking.customerName}" (${newBooking.id}) directly to Google Sheet!`,
+            }));
+          } else {
+            console.warn('Background Google Sheet auto-save note:', res.message);
+          }
+        }
+      );
+    }
   };
 
   // Practitioner handlers
   const handleAddNewPractitioner = (practitioner: Practitioner) => {
     setPractitioners((prev) => [practitioner, ...prev]);
+    if (user && cloudConnected && !cloudPermissionError) {
+      savePractitionerToCloud(practitioner, user.uid).catch((err) =>
+        console.warn('Cloud practitioner save failed:', err)
+      );
+    }
   };
 
   const handleUpdatePractitioner = (updated: Practitioner) => {
     setPractitioners((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    if (user && cloudConnected && !cloudPermissionError) {
+      savePractitionerToCloud(updated, user.uid).catch((err) =>
+        console.warn('Cloud practitioner update failed:', err)
+      );
+    }
   };
 
   const handleDeletePractitioner = (id: string) => {
     setPractitioners((prev) => prev.filter((p) => p.id !== id));
+    if (user && cloudConnected && !cloudPermissionError) {
+      deletePractitionerFromCloud(id).catch((err) =>
+        console.warn('Cloud practitioner delete failed:', err)
+      );
+    }
   };
 
   // Procedure handlers
   const handleAddNewProcedure = (procedure: ClinicProcedure) => {
     setProcedures((prev) => [procedure, ...prev]);
+    if (user && cloudConnected && !cloudPermissionError) {
+      saveProcedureToCloud(procedure, user.uid).catch((err) =>
+        console.warn('Cloud procedure save failed:', err)
+      );
+    }
   };
 
   const handleUpdateProcedure = (updated: ClinicProcedure) => {
     setProcedures((prev) => prev.map((proc) => (proc.id === updated.id ? updated : proc)));
+    if (user && cloudConnected && !cloudPermissionError) {
+      saveProcedureToCloud(updated, user.uid).catch((err) =>
+        console.warn('Cloud procedure update failed:', err)
+      );
+    }
   };
 
   const handleDeleteProcedure = (id: string) => {
     setProcedures((prev) => prev.filter((proc) => proc.id !== id));
+    if (user && cloudConnected && !cloudPermissionError) {
+      deleteProcedureFromCloud(id).catch((err) =>
+        console.warn('Cloud procedure delete failed:', err)
+      );
+    }
   };
 
   // OKR & Quarterly Target Handlers
@@ -1276,6 +1679,23 @@ export default function App() {
         isDarkMode={isDarkMode}
       />
 
+      {/* Real-Time Cloud Sync Status & Front Desk Local Data Rescue Bar */}
+      <CloudSyncBanner
+        user={user}
+        authReady={authReady}
+        cloudConnected={cloudConnected}
+        cloudPermissionError={cloudPermissionError}
+        unsyncedBookingsCount={unsyncedLocalDelta.unsyncedBookings.length}
+        unsyncedCustomersCount={unsyncedLocalDelta.unsyncedCustomers.length}
+        isUploadingLocalDelta={isUploadingLocalDelta}
+        autoSheetPushActive={autoSheetPushActive}
+        cloudStatusMessage={cloudStatusMessage}
+        onSignIn={handleSignIn}
+        onUploadLocalDelta={handleUploadLocalDelta}
+        onDownloadBackup={handleDownloadBackup}
+        isDarkMode={isDarkMode}
+      />
+
       {/* Main Canvas Area */}
       <main className="flex-1 p-4 lg:p-6 max-w-7xl mx-auto w-full">
         {activeTab === 'overview' && (
@@ -1370,6 +1790,11 @@ export default function App() {
             onDeleteProcedure={handleDeleteProcedure}
             onOpenSignIn={handleSignIn}
             onRefreshFromSheet={handleRefreshFromSheet}
+            onDownloadBackup={handleDownloadBackup}
+            sharedCustomInsurers={sharedCustomInsurers}
+            onAddCustomInsurer={handleAddCustomInsurer}
+            cloudSyncActive={cloudConnected && !cloudPermissionError}
+            autoSheetPushActive={autoSheetPushActive}
             isDarkMode={isDarkMode}
             onOpenHelp={() => setIsHelpOpen(true)}
           />
@@ -1424,11 +1849,19 @@ export default function App() {
             </span>
           </button>
           <span>•</span>
-          <span>Google Sheets & Drive Connected</span>
+          <span>Real-Time Cloud Sync</span>
           <span>•</span>
           <span>RFM Matrix v2.4</span>
         </div>
       </footer>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
   );
 }

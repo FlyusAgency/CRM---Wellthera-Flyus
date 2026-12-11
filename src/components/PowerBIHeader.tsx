@@ -234,7 +234,7 @@ export const PowerBIHeader: React.FC<PowerBIHeaderProps> = ({
             { id: 'cac' as const, label: 'CAC Cost Analysis', icon: Target },
             {
               id: 'sheet' as const,
-              label: 'Google Sheets Tracker',
+              label: 'Front Desk & Clinic Data',
               icon: FileSpreadsheet,
               highlight: true,
             },
@@ -262,29 +262,13 @@ export const PowerBIHeader: React.FC<PowerBIHeaderProps> = ({
               >
                 <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : ''}`} />
                 <span>{tab.label}</span>
-                {tab.highlight && sheetUrl && (
+                {tab.highlight && user && (
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 )}
               </button>
             );
           })}
         </nav>
-
-        {sheetUrl && (
-          <a
-            href={sheetUrl}
-            target="_blank"
-            rel="noreferrer"
-            className={`hidden lg:flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full border transition-colors ${
-              isDarkMode
-                ? 'bg-[#1e2316] text-[#c7ccaa] border-[#383f2a] hover:bg-[#282e1e]'
-                : 'bg-[#f9f8f5] text-[#52573a] border-[#bcc2a4] hover:bg-[#edf0e6]'
-            }`}
-          >
-            <span>Open in Google Sheets</span>
-            <ExternalLink className="w-3 h-3 text-[#686e4a]" />
-          </a>
-        )}
       </div>
     </header>
   );

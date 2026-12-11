@@ -1,0 +1,431 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HARDENED PRIMITIVES
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDocId(emailId) {
+      return emailId is string &&
+        emailId.size() >= 3 &&
+        emailId.size() <= 160 &&
+        emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email.lower() == 'brunobiazzini@gmail.com';
+    }
+
+    function isAllowlistedAdmin() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/clinicAuthorizedEmails/$(request.auth.token.email.lower())) &&
+        get(/databases/$(database)/documents/clinicAuthorizedEmails/$(request.auth.token.email.lower())).data.role == 'admin';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || isAllowlistedAdmin();
+    }
+
+    function isClinicDomainUser() {
+      return isVerifiedUser() &&
+        request.auth.token.email.lower().matches('^[^@]+@wellthera\\.ca$');
+    }
+
+    function isAllowlistedStaff() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/clinicAuthorizedEmails/$(request.auth.token.email.lower()));
+    }
+
+    function isClinicStaff() {
+      return isBootstrappedAdmin() || isClinicDomainUser() || isAllowlistedStaff();
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0 && val <= 1000000;
+    }
+
+    function isBoundedStringArray(arr, maxItems) {
+      return arr is list &&
+        arr.size() <= maxItems &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 200));
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS (Anti-Update-Gap)
+    // =========================================================================
+    function isValidBooking(data, docId) {
+      return data.keys().hasAll([
+          'id', 'customerId', 'customerName', 'partnerId', 'partnerName',
+          'serviceCategory', 'serviceTitle', 'bookingDate', 'durationMinutes',
+          'therapist', 'priceCAD', 'insuranceBilledCAD', 'patientPaidCAD',
+          'status', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'customerId', 'customerName', 'partnerId', 'partnerName',
+          'serviceCategory', 'serviceTitle', 'bookingDate', 'durationMinutes',
+          'therapist', 'priceCAD', 'insuranceBilledCAD', 'patientPaidCAD',
+          'status', 'updatedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.id) &&
+        isBoundedString(data.customerId, 1, 128) &&
+        isBoundedString(data.customerName, 1, 160) &&
+        isBoundedString(data.partnerId, 0, 128) &&
+        isBoundedString(data.partnerName, 0, 160) &&
+        isBoundedString(data.serviceCategory, 1, 100) &&
+        isBoundedString(data.serviceTitle, 1, 200) &&
+        isBoundedString(data.bookingDate, 8, 32) &&
+        isNonNegNumber(data.durationMinutes) && data.durationMinutes <= 600 &&
+        isBoundedString(data.therapist, 0, 160) &&
+        isNonNegNumber(data.priceCAD) &&
+        isNonNegNumber(data.insuranceBilledCAD) &&
+        isNonNegNumber(data.patientPaidCAD) &&
+        data.status in ['Completed', 'Upcoming', 'Cancelled'] &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt == request.time &&
+        (!('createdAt' in data) || data.createdAt is timestamp);
+    }
+
+    function isValidCustomer(data, docId) {
+      return data.keys().hasAll([
+          'id', 'name', 'email', 'phone', 'partnerId', 'partnerName',
+          'referralCode', 'firstVisitDate', 'lastVisitDate', 'totalVisits',
+          'totalSpendCAD', 'preferredService', 'insuranceProvider', 'status',
+          'recencyDays', 'recencyScore', 'frequencyScore', 'monetaryScore',
+          'rfmSegment', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'email', 'phone', 'partnerId', 'partnerName',
+          'referralCode', 'firstVisitDate', 'lastVisitDate', 'totalVisits',
+          'totalSpendCAD', 'preferredService', 'insuranceProvider', 'status',
+          'recencyDays', 'recencyScore', 'frequencyScore', 'monetaryScore',
+          'rfmSegment', 'notes', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.id) &&
+        isBoundedString(data.name, 1, 160) &&
+        isBoundedString(data.email, 0, 160) &&
+        isBoundedString(data.phone, 0, 64) &&
+        isBoundedString(data.partnerId, 0, 128) &&
+        isBoundedString(data.partnerName, 0, 160) &&
+        isBoundedString(data.referralCode, 0, 64) &&
+        isBoundedString(data.firstVisitDate, 0, 32) &&
+        isBoundedString(data.lastVisitDate, 0, 32) &&
+        isNonNegNumber(data.totalVisits) &&
+        isNonNegNumber(data.totalSpendCAD) &&
+        isBoundedString(data.preferredService, 0, 200) &&
+        isBoundedString(data.insuranceProvider, 0, 120) &&
+        data.status in ['Active', 'At Risk', 'Churned', 'VIP', 'Prospective'] &&
+        isNonNegNumber(data.recencyDays) &&
+        isNonNegNumber(data.recencyScore) && data.recencyScore <= 5 &&
+        isNonNegNumber(data.frequencyScore) && data.frequencyScore <= 5 &&
+        isNonNegNumber(data.monetaryScore) && data.monetaryScore <= 5 &&
+        isBoundedString(data.rfmSegment, 0, 64) &&
+        (!('notes' in data) || isBoundedString(data.notes, 0, 1000)) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidPartner(data, docId) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'contactPerson', 'email', 'phone',
+          'commissionType', 'commissionValue', 'referralCode',
+          'monthlyRetainerCAD', 'status', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'category', 'contactPerson', 'email', 'phone',
+          'commissionType', 'commissionValue', 'referralCode',
+          'monthlyRetainerCAD', 'status', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.id) &&
+        isBoundedString(data.name, 1, 160) &&
+        isBoundedString(data.category, 0, 100) &&
+        isBoundedString(data.contactPerson, 0, 160) &&
+        isBoundedString(data.email, 0, 160) &&
+        isBoundedString(data.phone, 0, 64) &&
+        isBoundedString(data.commissionType, 1, 64) &&
+        isNonNegNumber(data.commissionValue) &&
+        isBoundedString(data.referralCode, 0, 64) &&
+        isNonNegNumber(data.monthlyRetainerCAD) &&
+        data.status in ['Active', 'Paused', 'Prospect'] &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidPractitioner(data, docId) {
+      return data.keys().hasAll([
+          'id', 'name', 'title', 'discipline', 'email', 'phone',
+          'status', 'servicesOffered', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'title', 'discipline', 'email', 'phone',
+          'status', 'servicesOffered', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.id) &&
+        isBoundedString(data.name, 1, 160) &&
+        isBoundedString(data.title, 0, 160) &&
+        isBoundedString(data.discipline, 0, 160) &&
+        isBoundedString(data.email, 0, 160) &&
+        isBoundedString(data.phone, 0, 64) &&
+        data.status in ['Active', 'On Leave', 'Inactive'] &&
+        isBoundedStringArray(data.servicesOffered, 60) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidProcedure(data, docId) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'durationMinutes', 'priceCAD',
+          'insuranceCovered', 'typicalInsuranceBillingCAD', 'typicalCopayCAD',
+          'assignedPractitioners', 'description', 'status',
+          'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'category', 'durationMinutes', 'priceCAD',
+          'insuranceCovered', 'typicalInsuranceBillingCAD', 'typicalCopayCAD',
+          'assignedPractitioners', 'description', 'status',
+          'updatedByUid', 'updatedAt'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.id) &&
+        isBoundedString(data.name, 1, 200) &&
+        isBoundedString(data.category, 1, 100) &&
+        isNonNegNumber(data.durationMinutes) && data.durationMinutes <= 600 &&
+        isNonNegNumber(data.priceCAD) &&
+        data.insuranceCovered is bool &&
+        isNonNegNumber(data.typicalInsuranceBillingCAD) &&
+        isNonNegNumber(data.typicalCopayCAD) &&
+        isBoundedStringArray(data.assignedPractitioners, 40) &&
+        isBoundedString(data.description, 0, 1000) &&
+        data.status in ['Active', 'Inactive'] &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidClinicSettings(data) {
+      return data.keys().hasAll(['updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'sheetId', 'sheetUrl', 'appsScriptUrl', 'customInsurers',
+          'autoPushBookingsToSheet', 'updatedByUid', 'updatedAt'
+        ]) &&
+        (!('sheetId' in data) || isBoundedString(data.sheetId, 0, 128)) &&
+        (!('sheetUrl' in data) || isBoundedString(data.sheetUrl, 0, 500)) &&
+        (!('appsScriptUrl' in data) || isBoundedString(data.appsScriptUrl, 0, 500)) &&
+        (!('customInsurers' in data) || isBoundedStringArray(data.customInsurers, 60)) &&
+        (!('autoPushBookingsToSheet' in data) || data.autoPushBookingsToSheet is bool) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAuthorizedEmail(data, emailId) {
+      return data.keys().hasAll(['email', 'role', 'addedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'label', 'addedByUid', 'createdAt']) &&
+        isValidEmailDocId(emailId) &&
+        data.email == emailId &&
+        data.role in ['admin', 'staff'] &&
+        (!('label' in data) || isBoundedString(data.label, 0, 120)) &&
+        data.addedByUid == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
+    // =========================================================================
+    // COLLECTION RULES
+    // =========================================================================
+
+    // Startup connectivity test doc (read-only for authenticated users)
+    match /test/{docId} {
+      allow get: if isVerifiedUser() && docId == 'connection';
+    }
+
+    // Authorized staff email allowlist (Admin-managed RBAC)
+    match /clinicAuthorizedEmails/{emailId} {
+      allow get: if isVerifiedUser() &&
+        isValidEmailDocId(emailId) &&
+        (request.auth.token.email.lower() == emailId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidAuthorizedEmail(incoming(), emailId) &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidAuthorizedEmail(incoming(), emailId) &&
+        isAdmin() &&
+        incoming().email == existing().email &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'label', 'addedByUid', 'createdAt']);
+      allow delete: if isVerifiedUser() &&
+        isValidEmailDocId(emailId) &&
+        isAdmin();
+    }
+
+    // Real-time Clinic Bookings (Front Desk logs & partner edits)
+    match /clinicBookings/{bookingId} {
+      allow get: if isVerifiedUser() && isValidId(bookingId) && isClinicStaff();
+      allow list: if isVerifiedUser() && isClinicStaff();
+      allow create: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming(), bookingId) &&
+        (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
+        isClinicStaff();
+      allow update: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming(), bookingId) &&
+        incoming().id == existing().id &&
+        (!('createdAt' in existing()) || ('createdAt' in incoming() && incoming().createdAt == existing().createdAt)) &&
+        isClinicStaff() &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'partnerId', 'partnerName', 'serviceCategory', 'serviceTitle',
+            'bookingDate', 'durationMinutes', 'therapist', 'priceCAD',
+            'insuranceBilledCAD', 'patientPaidCAD', 'status',
+            'updatedByUid', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(bookingId) && isAdmin();
+    }
+
+    // Real-time Clinic Customers (Patient PII strictly isolated to verified clinic staff)
+    match /clinicCustomers/{customerId} {
+      allow get: if isVerifiedUser() && isValidId(customerId) && isClinicStaff();
+      allow list: if isVerifiedUser() && isClinicStaff();
+      allow create: if isVerifiedUser() &&
+        isValidId(customerId) &&
+        isValidCustomer(incoming(), customerId) &&
+        isClinicStaff();
+      allow update: if isVerifiedUser() &&
+        isValidId(customerId) &&
+        isValidCustomer(incoming(), customerId) &&
+        incoming().id == existing().id &&
+        isClinicStaff() &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'email', 'phone', 'partnerId', 'partnerName',
+            'referralCode', 'firstVisitDate', 'lastVisitDate', 'totalVisits',
+            'totalSpendCAD', 'preferredService', 'insuranceProvider', 'status',
+            'recencyDays', 'recencyScore', 'frequencyScore', 'monetaryScore',
+            'rfmSegment', 'notes', 'updatedByUid', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(customerId) && isAdmin();
+    }
+
+    // Referral Partners & Origin Tags
+    match /clinicPartners/{partnerId} {
+      allow get: if isVerifiedUser() && isValidId(partnerId) && isClinicStaff();
+      allow list: if isVerifiedUser() && isClinicStaff();
+      allow create: if isVerifiedUser() &&
+        isValidId(partnerId) &&
+        isValidPartner(incoming(), partnerId) &&
+        isClinicStaff();
+      allow update: if isVerifiedUser() &&
+        isValidId(partnerId) &&
+        isValidPartner(incoming(), partnerId) &&
+        incoming().id == existing().id &&
+        isClinicStaff() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'contactPerson', 'email', 'phone',
+          'commissionType', 'commissionValue', 'referralCode',
+          'monthlyRetainerCAD', 'status', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(partnerId) && isClinicStaff();
+    }
+
+    // Active Practitioners Roster
+    match /clinicPractitioners/{practitionerId} {
+      allow get: if isVerifiedUser() && isValidId(practitionerId) && isClinicStaff();
+      allow list: if isVerifiedUser() && isClinicStaff();
+      allow create: if isVerifiedUser() &&
+        isValidId(practitionerId) &&
+        isValidPractitioner(incoming(), practitionerId) &&
+        isClinicStaff();
+      allow update: if isVerifiedUser() &&
+        isValidId(practitionerId) &&
+        isValidPractitioner(incoming(), practitionerId) &&
+        incoming().id == existing().id &&
+        isClinicStaff() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'title', 'discipline', 'email', 'phone',
+          'status', 'servicesOffered', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(practitionerId) && isClinicStaff();
+    }
+
+    // Clinical Procedures & Treatments Catalog
+    match /clinicProcedures/{procedureId} {
+      allow get: if isVerifiedUser() && isValidId(procedureId) && isClinicStaff();
+      allow list: if isVerifiedUser() && isClinicStaff();
+      allow create: if isVerifiedUser() &&
+        isValidId(procedureId) &&
+        isValidProcedure(incoming(), procedureId) &&
+        isClinicStaff();
+      allow update: if isVerifiedUser() &&
+        isValidId(procedureId) &&
+        isValidProcedure(incoming(), procedureId) &&
+        incoming().id == existing().id &&
+        isClinicStaff() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'durationMinutes', 'priceCAD',
+          'insuranceCovered', 'typicalInsuranceBillingCAD', 'typicalCopayCAD',
+          'assignedPractitioners', 'description', 'status',
+          'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(procedureId) && isClinicStaff();
+    }
+
+    // Shared Clinic Settings (Google Sheet Webhook, Custom Insurers)
+    match /clinicSettings/{settingId} {
+      allow get: if isVerifiedUser() && isValidId(settingId) && isClinicStaff();
+      allow list: if isVerifiedUser() && isClinicStaff();
+      allow create: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        isValidClinicSettings(incoming()) &&
+        isClinicStaff();
+      allow update: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        isValidClinicSettings(incoming()) &&
+        isClinicStaff() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'sheetId', 'sheetUrl', 'appsScriptUrl', 'customInsurers',
+          'autoPushBookingsToSheet', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(settingId) && isAdmin();
+    }
+  }
+}
